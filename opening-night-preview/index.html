@@ -583,7 +583,7 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
   var WA = String(EVENT.rsvpWhatsApp || '').replace(/\D/g, ''), UA = navigator.userAgent || '';
   var isIOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && (navigator.maxTouchPoints || 0) > 1);
   var isAndroid = /Android/.test(UA), isMac = /Macintosh|Mac OS X/.test(UA) && !isIOS;
-  var embedded = /Electron|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|; wv\)/.test(UA);
+  var embedded = /Electron|Claude\/|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|; wv\)/.test(UA);
   function waLinks(text) {
     var q = encodeURIComponent(text);                       // encoded exactly once
     return { app: 'whatsapp://send?' + (WA ? 'phone=' + WA + '&' : '') + 'text=' + q,
