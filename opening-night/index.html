@@ -194,12 +194,20 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
 .submit-row{margin-top:22px;display:grid;gap:10px}
 .submit-row .btn{width:100%}
 .preview-note{font-family:var(--sans);font-weight:500;font-size:10.5px;line-height:1.65;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-#rsvp-done h3{font-family:var(--serif);font-weight:600;font-size:26px;line-height:1.15;color:var(--champ);margin-top:6px;text-wrap:balance}
+#rsvp-done h3{font-family:var(--serif);font-weight:600;font-size:26px;line-height:1.15;color:var(--champ);margin-top:16px;text-wrap:balance}
 #rsvp-done > p.body{margin-top:10px;font-size:17px}
 .summary{margin-top:18px;border-top:1px solid var(--line);display:grid}
 .summary div{display:grid;grid-template-columns:6.4em 1fr;gap:10px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--line)}
 .summary dt{font-family:var(--sans);font-weight:500;font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:var(--muted)}
 .summary dd{font-size:16.5px;overflow-wrap:anywhere}
+.save-status{margin-top:18px;display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px;line-height:1.3;color:var(--champ)}
+.save-status::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--champ)}
+.save-status[data-state="pending"]{color:var(--amber)}
+.save-status[data-state="pending"]::before{background:transparent;border:1.5px solid var(--amber)}
+.save-status[data-state="saving"]{color:var(--dim)}
+.save-status[data-state="saving"]::before{background:var(--muted)}
+.more-links{margin-top:12px;font-size:15px}
+.more-links a{color:var(--champ);text-underline-offset:4px}
 .reply{margin-top:14px;padding:14px 16px;border:1px solid var(--line-strong);border-radius:12px;background:var(--noir);font-size:16.5px;line-height:1.5;-webkit-user-select:all;user-select:all;overflow-wrap:anywhere}
 .send-actions{margin-top:16px;display:grid;gap:10px}
 .send-actions .btn{width:100%}
@@ -348,25 +356,26 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
         </div>
         <p class="err" id="rsvp-att-err" hidden></p>
       </fieldset>
-      <div class="alert" id="rsvp-fail" role="alert" hidden>
-        <p>We couldn’t save your response. Your details are still here.</p>
-        <button class="btn outline" type="button" id="rsvp-retry">Try again</button>
-      </div>
       <div class="submit-row">
-        <button class="btn primary" type="submit" id="rsvp-submit">Continue</button>
-        <p class="preview-note">Next, you’ll send your reply on WhatsApp or by message.</p>
+        <button class="btn primary" type="submit" id="rsvp-submit">Save my RSVP</button>
+        <p class="preview-note">Next, you can send your reply to VOLVE on WhatsApp.</p>
       </div>
     </form>
     <div id="rsvp-done" tabindex="-1" hidden>
-      <p class="eyebrow" style="margin-top:16px">One more step</p>
+      <p class="save-status" id="save-status" role="status"></p>
+      <div class="alert" id="rsvp-fail" role="alert" hidden>
+        <p>We couldn’t record your RSVP just now. Your details are still here.</p>
+        <button class="btn outline" type="button" id="rsvp-retry">Try again</button>
+      </div>
       <h3 id="done-title"></h3>
       <p class="body" id="done-body"></p>
       <p class="reply" id="reply-text"></p>
       <div class="send-actions">
-        <a class="btn primary" id="reply-wa" target="_blank" rel="noopener">Send on WhatsApp</a>
+        <a class="btn primary" id="reply-wa">Open WhatsApp</a>
         <button class="btn outline" type="button" id="reply-copy">Copy reply</button>
       </div>
-      <p class="preview-note" id="reply-note" aria-live="polite">We receive your RSVP only when you send this reply.</p>
+      <p class="more-links"><a id="reply-alt" hidden></a></p>
+      <p class="preview-note" id="reply-note" aria-live="polite"></p>
       <div class="done-actions">
         <button class="btn quiet" type="button" id="rsvp-edit"><span>Change my response</span></button>
         <button class="btn quiet" type="button" id="rsvp-done-close"><span>Done</span></button>
@@ -412,6 +421,9 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
       ['Cake Ceremony']
     ],
     additionalGuests: false,            // the brief does not permit them
+    eventId: 'volve-opening-night-2026-12-06',
+    rsvpEndpoint: 'https://script.google.com/macros/s/AKfycbx2ORJlKoFZ_8BoewHS8JgCHuNKtWdKOEY6lJ0etJd3S_2ZhpLs623r4iBbaKdPcT92gg/exec',                   // the guest list's web address (Google Apps Script web app). Empty: RSVPs cannot be recorded yet.
+    rsvpTimeoutMs: 15000,
     rsvpWhatsApp: '917400359569'                 // WhatsApp number that receives RSVPs, digits with country code (919820012345). Empty: the guest chooses the chat.
   };
 
@@ -467,20 +479,32 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
     $('#directions').href = EVENT.directions;
   })();
 
-  /* ------------------------------------------------------------------ storage (device-local preview) */
+  /* ------------------------------------------------------------------ the guest's RSVP.
+     The device keeps a draft. An RSVP counts only once the guest list (the private Google Sheet) acknowledges it. */
   var KEY = 'volve:opening-night:rsvp', GUESTKEY = 'volve:opening-night:guest';
-  function readSaved() { try { var v = window.localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
-  function writeSaved(rec) {
-    var s = JSON.stringify(rec);
-    window.localStorage.setItem(KEY, s);
-    if (window.localStorage.getItem(KEY) !== s) throw new Error('The response was not stored.');
+  var draft = (function () { try { var v = window.localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch (e) { return null; } })();
+  if (draft && !draft.key) { draft.key = null; draft.synced = false; }       // a response saved by the earlier, device-only version is a draft
+  function readSaved() { return draft; }
+  function writeSaved(rec) { draft = rec; try { window.localStorage.setItem(KEY, JSON.stringify(rec)); } catch (e) {} }
+  function uid() { try { return window.crypto.randomUUID(); } catch (e) { return 'r-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); } }
+  function secret() {
+    try { var b = new Uint8Array(24); window.crypto.getRandomValues(b); return Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
+    catch (e) { return uid() + '-' + uid(); }
   }
-  function saveResponse(rec) {      // resolves only after the record is confirmed stored
-    return new Promise(function (resolve, reject) {
-      window.setTimeout(function () { try { writeSaved(rec); resolve(rec); } catch (e) { reject(e); } }, 650);
-    });
+  function refOf(id) { return String(id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase(); }
+  function recordOnServer(rec) {      // resolves only when the guest list has acknowledged this response
+    if (!EVENT.rsvpEndpoint || !window.fetch) return Promise.reject(new Error('not-connected'));
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = window.setTimeout(function () { if (ctl) ctl.abort(); }, EVENT.rsvpTimeoutMs);
+    var stop = function () { window.clearTimeout(timer); };
+    return window.fetch(EVENT.rsvpEndpoint, {
+      method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl ? ctl.signal : undefined,
+      body: JSON.stringify({ v: 1, action: 'save', eventId: EVENT.eventId, rsvpId: rec.id, editKey: rec.key, name: rec.name, contact: rec.contact,
+                             attendance: rec.attending === 'yes' ? 'Attending' : 'Declined' })
+    }).then(function (r) { if (!r.ok) throw new Error('http-' + r.status); return r.json(); })
+      .then(function (j) { stop(); if (!j || j.ok !== true || j.rsvpId !== rec.id) throw new Error((j && j.error) || 'refused'); return j; },
+            function (e) { stop(); throw e; });
   }
-  function uid() { try { return window.crypto.randomUUID(); } catch (e) { return 'r-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); } }
 
   /* ------------------------------------------------------------------ the guest's name (private invite link: #for-firstname) */
   var inviteName = '';
@@ -500,7 +524,7 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
       if (b.id === 'dock-rsvp') { b.classList.toggle('saved', !!saved); if (saved) b.setAttribute('aria-label', 'Change RSVP'); else b.removeAttribute('aria-label'); }
       else b.textContent = label;
     });
-    $('#hero-status').textContent = saved ? 'Your reply is ready. Send it from RSVP if you haven’t yet.' : '';
+    $('#hero-status').textContent = !saved ? '' : saved.synced ? 'Your RSVP is recorded. Thank you.' : 'Your RSVP is not recorded yet. Open RSVP to finish.';
   }
   (function initGuest() {
     var fromHash = nameFromHash(window.location.hash);
@@ -539,37 +563,67 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
   }
   function setBusy(on) {
     busy = on; submitBtn.disabled = on; form.setAttribute('aria-busy', on ? 'true' : 'false');
-    submitBtn.textContent = on ? 'One moment…' : 'Continue';
+    submitBtn.textContent = on ? 'Saving…' : 'Save my RSVP'; $('#rsvp-retry').disabled = on;
   }
   function showForm(rec) {
-    done.hidden = true; form.hidden = false; fail.hidden = true; clearErrors();
+    done.hidden = true; form.hidden = false; clearErrors();
     fName.value = rec ? rec.name : (inviteName || fName.value || '');
     if (rec) fContact.value = rec.contact;
     fYes.checked = !!rec && rec.attending === 'yes'; fNo.checked = !!rec && rec.attending === 'no';
-    submitBtn.textContent = 'Continue';
+    submitBtn.textContent = 'Save my RSVP';
   }
   function replyText(rec) {
     var when = D ? ' on ' + D.day + ', ' + D.d + ' ' + D.month : '';
     var t = rec.attending === 'yes'
-      ? 'Hi, this is ' + rec.name + '. I’ll be there for the VOLVE opening night' + when + (T ? ' at ' + T : '') + '. See you there.'
-      : 'Hi, this is ' + rec.name + '. I’m sorry, I can’t attend the VOLVE opening night' + when + '. Wishing you a wonderful launch.';
-    if (rec.contact) t += ' You can reach me on ' + rec.contact + '.';
-    return t;
+      ? 'Hi VOLVE, this is ' + rec.name + '. I’ll be there for the opening night' + when + (T ? ' at ' + T : '') + '. See you there.'
+      : 'Hi VOLVE, this is ' + rec.name + '. I’m sorry, I can’t attend the opening night' + when + '. Wishing you a wonderful launch.';
+    return t + ' (RSVP ref ' + refOf(rec.id) + ')';
   }
-  function showDone(rec) {
-    var first = firstName(rec.name), yes = rec.attending === 'yes', text = replyText(rec);
+  /* WhatsApp: the tap is a plain link, so the phone or the Mac hands it straight to the installed app. */
+  var WA = String(EVENT.rsvpWhatsApp || '').replace(/\D/g, ''), UA = navigator.userAgent || '';
+  var isIOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && (navigator.maxTouchPoints || 0) > 1);
+  var isAndroid = /Android/.test(UA), isMac = /Macintosh|Mac OS X/.test(UA) && !isIOS;
+  var embedded = /Electron|Claude\/|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|; wv\)/.test(UA);
+  function waLinks(text) {
+    var q = encodeURIComponent(text);                       // encoded exactly once
+    return { app: 'whatsapp://send?' + (WA ? 'phone=' + WA + '&' : '') + 'text=' + q,
+             official: 'https://wa.me/' + WA + '?text=' + q,
+             web: 'https://web.whatsapp.com/send?' + (WA ? 'phone=' + WA + '&' : '') + 'text=' + q };
+  }
+  function showDone(rec, state) {      // state: 'recorded', 'pending' (not acknowledged) or 'saving'
+    var first = firstName(rec.name), yes = rec.attending === 'yes', text = replyText(rec), L = waLinks(text);
+    var st = $('#save-status'), alt = $('#reply-alt'), wa = $('#reply-wa');
+    state = state || (rec.synced ? 'recorded' : 'pending');
+    st.setAttribute('data-state', state);
+    st.textContent = state === 'recorded' ? 'Your RSVP is recorded.' : state === 'saving' ? 'Recording your RSVP…' : 'Your RSVP is not recorded yet.';
+    fail.hidden = state !== 'pending';
     $('#done-title').textContent = yes ? 'Wonderful, ' + first + '.' : 'Thank you for telling us, ' + first + '.';
-    $('#done-body').textContent = 'Send this reply to ' + (EVENT.rsvpWhatsApp ? 'VOLVE' : 'the person who invited you') + (yes ? ', so we know to expect you.' : ', so we know.');
+    $('#done-body').textContent = state === 'recorded' ? 'If you’d like, send VOLVE this note on WhatsApp too.' : 'You can still send VOLVE your reply on WhatsApp.';
     $('#reply-text').textContent = text;
-    $('#reply-wa').href = 'https://wa.me/' + String(EVENT.rsvpWhatsApp || '').replace(/\D/g, '') + '?text=' + encodeURIComponent(text);
-    $('#reply-note').textContent = 'We receive your RSVP only when you send this reply.';
+    wa.href = isMac ? L.app : L.official;                   // Mac: the installed app. Phones: WhatsApp's official link, same tab.
+    if (isIOS || isAndroid) { alt.href = L.app; alt.textContent = 'Open in WhatsApp app'; alt.removeAttribute('target'); alt.removeAttribute('rel'); alt.hidden = false; }
+    else if (!embedded) { alt.href = L.web; alt.textContent = 'Use WhatsApp Web instead'; alt.target = '_blank'; alt.rel = 'noopener'; alt.hidden = false; }
+    else { alt.hidden = true; alt.removeAttribute('href'); }
+    $('#reply-note').textContent = 'Press Send in WhatsApp to deliver the note.';
     form.hidden = true; done.hidden = false;
+  }
+  function sync(rec) {                 // one attempt; the same RSVP ID every time, so a retry can never add a second row
+    if (busy) return;
+    setBusy(true); showDone(rec, 'saving');
+    recordOnServer(rec).then(function () {
+      if (draft && draft.id === rec.id && draft.updatedAt === rec.updatedAt) { rec.synced = true; rec.syncedAt = new Date().toISOString(); writeSaved(rec); }
+      setBusy(false); showDone(rec, 'recorded'); paintGreeting(); paintStatus();
+    }).catch(function () {
+      setBusy(false); showDone(rec, 'pending'); paintGreeting(); paintStatus();
+      if (dlg.open) $('#rsvp-retry').focus({ preventScroll: true });
+    });
   }
   function openRsvp(from) {
     if (dlg.open) return;
     opener = from || null;
     var rec = readSaved();
     if (rec) showDone(rec); else showForm(null);
+    if (rec && !rec.synced && rec.id && EVENT.rsvpEndpoint) window.setTimeout(function () { if (dlg.open && draft === rec) { if (!rec.key) { rec.key = secret(); writeSaved(rec); } sync(rec); } }, 300);
     document.documentElement.classList.add('locked');
     if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
     $('#sheet').scrollTop = 0;
@@ -590,7 +644,7 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
   $('#rsvp-edit').addEventListener('click', function () { showForm(readSaved()); fName.focus(); });
   $('#reply-copy').addEventListener('click', function () {
     var el = $('#reply-text'), note = $('#reply-note');
-    var copied = function () { note.textContent = 'Copied. Paste it in a message to the person who invited you.'; };
+    var copied = function () { note.textContent = 'Copied. Paste it into your message to VOLVE.'; };
     var manual = function () {
       try { var r = document.createRange(); r.selectNodeContents(el); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) {}
       note.textContent = 'Press and hold the reply above to copy it.';
@@ -609,20 +663,14 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
     e.preventDefault();
     if (busy) return;                              // repeated taps send one response
     var v = validate();
-    if (!v.ok) { fail.hidden = true; v.first.focus(); return; }
+    if (!v.ok) { v.first.focus(); return; }
     var prev = readSaved(), now = new Date().toISOString();
-    var rec = { v: 1, id: (prev && prev.id) || uid(), name: v.name, contact: v.contact, attending: v.attending,
-                createdAt: (prev && prev.createdAt) || now, updatedAt: now };
-    fail.hidden = true; setBusy(true);
-    saveResponse(rec).then(function () {
-      setBusy(false); showDone(rec); paintGreeting(); paintStatus(); done.focus({ preventScroll: true }); $('#sheet').scrollTop = 0;
-    }).catch(function () {
-      setBusy(false); fail.hidden = false; $('#rsvp-retry').focus();
-    });
+    var rec = { v: 2, id: (prev && prev.id) || uid(), key: (prev && prev.key) || secret(), name: v.name, contact: v.contact, attending: v.attending,
+                createdAt: (prev && prev.createdAt) || now, updatedAt: now, synced: false };
+    writeSaved(rec);                               // a draft on this device until the guest list acknowledges it
+    sync(rec); done.focus({ preventScroll: true }); $('#sheet').scrollTop = 0;
   });
-  $('#rsvp-retry').addEventListener('click', function () {
-    if (typeof form.requestSubmit === 'function') form.requestSubmit(); else submitBtn.click();
-  });
+  $('#rsvp-retry').addEventListener('click', function () { if (draft) { if (!draft.key) { draft.key = secret(); writeSaved(draft); } sync(draft); } });
 
   /* keep the sheet above the on-screen keyboard */
   function syncViewport() {
