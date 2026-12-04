@@ -138,6 +138,9 @@ html.intro .logo.r{animation-name:lit;animation-duration:1.5s}
   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:var(--muted);cursor:pointer;
   font-family:var(--sans);font-weight:500;font-size:10px;letter-spacing:.2em;text-transform:uppercase}
 .sound[aria-pressed="true"]{color:var(--champ);border-color:var(--line-strong)}
+.sound.wait{color:var(--champ);border-color:var(--line-strong);animation:soundcue 2.6s ease-in-out infinite}
+@keyframes soundcue{0%,100%{box-shadow:0 0 0 0 rgba(250,222,160,0)}50%{box-shadow:0 0 0 6px rgba(250,222,160,.16)}}
+@media (max-width:379px){html.beliefs-on .sound.wait #sound-label{font-size:0}html.beliefs-on .sound.wait #sound-label::after{content:"Sound";font-size:10px}}
 .sound .st{display:none}
 @media (min-width:380px){.sound .st{display:inline;margin-left:-8px}}
 .sound .bars{display:inline-flex;align-items:flex-end;gap:2px;height:11px}
@@ -216,6 +219,7 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
   html{scroll-behavior:auto}
   .sheet{animation:none}
   .sound[aria-pressed="true"] .bars b{animation:none;height:9px}
+  .sound.wait{animation:none}
   .dock,.dock.on,.btn,.letters ol,.letters.on ol{transition:none}
 }
 </style>
@@ -224,7 +228,7 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
 <canvas id="light" aria-hidden="true"></canvas>
 
 <button class="sound" id="sound" type="button" aria-pressed="false" aria-label="Soundtrack: Heartbeat" hidden>
-  <span class="bars" aria-hidden="true"><b></b><b></b><b></b></span><span id="sound-label">Sound</span><span class="st" id="sound-state">&nbsp;off</span>
+  <span class="bars" aria-hidden="true"><b></b><b></b><b></b></span><span id="sound-label">Sound</span><span class="st" id="sound-state"></span>
 </button>
 
 <main>
@@ -643,44 +647,70 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
   window.addEventListener('hashchange', route);
   if (window.location.hash === '#rsvp') window.setTimeout(route, 400);
 
-  /* ------------------------------------------------------------------ sound: the "Heartbeat" theme, silent until tapped */
-  var soundBtn = $('#sound'), soundLabel = $('#sound-label'), ac = null, master = null, soundOn = false, musicReady = null;
-  var AC = window.AudioContext || window.webkitAudioContext;
-  if (AC) soundBtn.hidden = false;
+  /* ------------------------------------------------------------------ sound: the "Heartbeat" theme.
+     It starts by itself wherever the browser allows that. Phones hold sound back until the first touch,
+     so otherwise the guest's first tap anywhere starts it. One attempt on arrival, never repeated on its own.
+     A guest who turns it off stays in silence, on this visit and the next. */
+  var soundBtn = $('#sound'), soundLabel = $('#sound-label'), soundState = $('#sound-state');
+  var AC = window.AudioContext || window.webkitAudioContext, SOUNDKEY = 'volve:opening-night:sound', TOUCHES = ['touchend', 'click', 'keydown'];
+  var ac = null, master = null, musicReady = null, playing = false, muted = false, armed = false;
+  try { muted = window.localStorage.getItem(SOUNDKEY) === 'off'; } catch (e) {}
   function loadMusic() {
     if (!musicReady) musicReady = new Promise(function (resolve, reject) {
       if (window.VolveMusic) return resolve();
-      var s = document.createElement('script'); s.src = 'volve-music.js';
-      s.onload = function () { window.VolveMusic ? resolve() : reject(new Error('missing')); };
-      s.onerror = function () { musicReady = null; reject(new Error('load')); };
-      document.head.appendChild(s);
+      var sc = document.createElement('script'); sc.src = 'volve-music.js';
+      sc.onload = function () { window.VolveMusic ? resolve() : reject(new Error('missing')); };
+      sc.onerror = function () { musicReady = null; reject(new Error('load')); };
+      document.head.appendChild(sc);
     });
     return musicReady;
   }
-  function paintSound(text) {
-    soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
-    soundLabel.textContent = text || 'Sound';
-    $('#sound-state').textContent = text ? '' : (soundOn ? '\u00a0on' : '\u00a0off');
+  function paintSound(mode) {          // 'on', 'off', 'wait' (ready, waiting for a touch) or 'none'
+    soundBtn.setAttribute('aria-pressed', mode === 'on' ? 'true' : 'false');
+    soundBtn.classList.toggle('wait', mode === 'wait');
+    soundLabel.textContent = mode === 'none' ? 'No sound' : mode === 'wait' ? 'Tap for sound' : 'Sound';
+    soundState.textContent = mode === 'on' ? ' on' : mode === 'off' ? ' off' : '';
+  }
+  function disarm() { if (!armed) return; armed = false; TOUCHES.forEach(function (t) { document.removeEventListener(t, onFirstTouch, true); }); }
+  function begin() {                   // starts the track once the browser has let the audio run
+    if (muted || playing) return;
+    loadMusic().then(function () {
+      if (muted || playing || !ac || ac.state !== 'running') return;
+      window.VolveMusic.start('evening-pulse', ac, master, 0.9); playing = true; paintSound('on'); disarm();
+    }).catch(function () { paintSound('none'); disarm(); });
+  }
+  function tryStart() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
+    try {
+      if (!ac) { ac = new AC(); master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination); }
+      var pr = ac.resume ? ac.resume() : null;
+      if (pr && pr.then) pr.then(begin, function () {}); else begin();
+    } catch (e) { paintSound('none'); disarm(); }
+  }
+  function onFirstTouch(e) {
+    if (muted || playing) { disarm(); return; }
+    if (soundBtn.contains(e.target)) return;      // the control handles its own tap
+    tryStart();
   }
   soundBtn.addEventListener('click', function () {
-    if (!soundOn) {
-      try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
-      try {
-        if (!ac) { ac = new AC(); master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination); }
-        if (ac.resume) ac.resume();
-      } catch (e) { paintSound('No sound'); return; }
-      soundOn = true; paintSound();
-      loadMusic().then(function () { if (soundOn) window.VolveMusic.start('evening-pulse', ac, master, 0.9); })
-        .catch(function () { soundOn = false; paintSound('No sound'); });
-    } else {
-      soundOn = false; paintSound();
+    if (playing) {
+      muted = true; playing = false; disarm();
       try { if (window.VolveMusic) window.VolveMusic.stop(); } catch (e) {}
       try { if (ac && ac.suspend) ac.suspend(); } catch (e) {}
+      try { window.localStorage.setItem(SOUNDKEY, 'off'); } catch (e) {}
+      paintSound('off'); return;
     }
+    muted = false; try { window.localStorage.removeItem(SOUNDKEY); } catch (e) {}
+    paintSound('wait'); tryStart();
   });
+  if (AC) {
+    soundBtn.hidden = false;
+    if (muted) paintSound('off');
+    else { paintSound('wait'); armed = true; TOUCHES.forEach(function (t) { document.addEventListener(t, onFirstTouch, true); }); loadMusic().catch(function () {}); tryStart(); }
+  }
   document.addEventListener('visibilitychange', function () {
     if (!ac) return;
-    try { if (document.hidden) ac.suspend(); else if (soundOn) ac.resume(); } catch (e) {}
+    try { if (document.hidden) ac.suspend(); else if (playing) ac.resume(); } catch (e) {}
   });
 
   /* ------------------------------------------------------------------ the light: one drop, one ripple, one ribbon, one circle */
@@ -814,7 +844,7 @@ dialog#rsvp::backdrop{background:rgba(0,0,0,.7)}
     var on = sy + H * 0.35 > actionsEnd && !dlg.open;
     if (on !== dockOn) { dockOn = on; dock.classList.toggle('on', on); if (on) dock.removeAttribute('inert'); else dock.setAttribute('inert', ''); }
     var act = P >= 1.72 && P < 6.6 ? clamp(Math.round(P) - 2, 0, 4) : -1;
-    if (act !== activeLetter) { activeLetter = act; lettersNav.classList.toggle('on', act >= 0); letterLinks.forEach(function (l, j) { if (j === act) l.setAttribute('aria-current', 'true'); else l.removeAttribute('aria-current'); }); }
+    if (act !== activeLetter) { activeLetter = act; lettersNav.classList.toggle('on', act >= 0); document.documentElement.classList.toggle('beliefs-on', act >= 0); letterLinks.forEach(function (l, j) { if (j === act) l.setAttribute('aria-current', 'true'); else l.removeAttribute('aria-current'); }); }
     if (!still && !document.hidden) raf = window.requestAnimationFrame(draw);
   }
   function kick() { if (ctx && !raf) raf = window.requestAnimationFrame(draw); }
